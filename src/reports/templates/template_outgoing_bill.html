@@ -238,18 +238,27 @@
 
 <p class="body-text">
   &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
-  Temeljem Narudžbe zaračunavamo Vam {{billProjectDescription}} u iznosu:
+  Temeljem Narudžbe zaračunavamo Vam {{#each items}}{{description}}{{#unless @last}}, {{/unless}}{{/each}} u iznosu:
 </p>
 
 <div class="spacer"></div>
 
 <!-- Price table -->
 <table class="price-table">
+  {{#each items}}
   <tr>
-    <td class="col-label">{{billProjectName}}</td>
+    <td class="col-label">{{name}}</td>
+    <td class="col-dots"></td>
+    <td class="col-price">{{basePrice}} EUR</td>
+  </tr>
+  {{/each}}
+  {{#if items.[1]}}
+  <tr>
+    <td class="col-label">OSNOVICA</td>
     <td class="col-dots"></td>
     <td class="col-price">{{billBasePrice}} EUR</td>
   </tr>
+  {{/if}}
   {{#if billPdvPrice}}
   <tr>
     <td class="col-label">P D V &nbsp;&nbsp; 25 %</td>

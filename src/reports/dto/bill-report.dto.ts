@@ -1,3 +1,9 @@
+export class BillReportItemDto {
+  name: string;
+  description: string;
+  basePrice: string;
+}
+
 export class BillReportDto {
   recipientName: string;
   recipientAddress: string;
@@ -6,8 +12,7 @@ export class BillReportDto {
   recipientOib: string;
   billNumber: string;
   billDate: string;
-  billProjectDescription: string;
-  billProjectName: string;
+  items: BillReportItemDto[];
   billBasePrice: string;
   billPdvPrice?: string;
   billTotalPrice: string;
