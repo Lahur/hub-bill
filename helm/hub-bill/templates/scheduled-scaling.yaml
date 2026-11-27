@@ -1,0 +1,73 @@
+{{- if .Values.scheduledScaling.enabled }}
+{{- $s := .Values.scheduledScaling }}
+{{- $name := printf "%s-scaler" .Release.Name }}
+{{- $target := printf "deployment/%s-app" .Release.Name }}
+# Scales the app Deployment down/up on a fixed schedule via two CronJobs running
+# `kubectl scale`. A namespaced ServiceAccount + Role grants only the scale subresource.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["{{ .Release.Name }}-app"]
+    verbs: ["get"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    resourceNames: ["{{ .Release.Name }}-app"]
+    verbs: ["get", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+{{- range $job := list (dict "suffix" "down" "schedule" $s.scaleDown.schedule "replicas" $s.scaleDown.replicas) (dict "suffix" "up" "schedule" $s.scaleUp.schedule "replicas" $s.scaleUp.replicas) }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}-{{ $job.suffix }}
+spec:
+  schedule: {{ $job.schedule | quote }}
+  timeZone: {{ $s.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 3
+      ttlSecondsAfterFinished: 86400
+      template:
+        spec:
+          serviceAccountName: {{ $name }}
+          restartPolicy: OnFailure
+          containers:
+            - name: kubectl
+              image: {{ $s.image | quote }}
+              args:
+                - scale
+                - {{ $target }}
+                - --replicas={{ $job.replicas }}
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  memory: 128Mi
+{{- end }}
+{{- end }}

@@ -1,3 +1,5 @@
+import { TenantAssetUrls } from '../tenant-assets';
+
 export class DepositReportDto {
   creditAccount: string;
   depositNumber: string;
@@ -14,4 +16,5 @@ export class DepositReportDto {
   cashier?: string;
   /** Name, or a signature image as a data URI / URL (e.g. "data:image/png;base64,..."). Falls back to the default signature-with-stamp image when omitted. */
   payerSignature?: string;
+  assets?: TenantAssetUrls;
 }

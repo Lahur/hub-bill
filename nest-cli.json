@@ -5,8 +5,7 @@
   "compilerOptions": {
     "deleteOutDir": true,
     "assets": [
-      { "include": "reports/templates/**/*", "watchAssets": true },
-      { "include": "admin/templates/**/*", "watchAssets": true }
+      { "include": "reports/templates/**/*", "watchAssets": true }
     ]
   }
 }

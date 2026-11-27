@@ -1,9 +1,6 @@
 import {
-  BadRequestException,
   Injectable,
   Logger,
-  NotFoundException,
-  Optional,
   OnModuleInit,
   OnModuleDestroy,
 } from '@nestjs/common';
@@ -14,8 +11,12 @@ import { randomUUID } from 'crypto';
 import * as Handlebars from 'handlebars';
 import puppeteer, { Browser, Page, PDFOptions } from 'puppeteer';
 import { PDFDocument } from 'pdf-lib';
-import { TenantTemplatesService } from '../tenants/tenant-templates.service';
-import { TENANT_TEMPLATE_CODES } from '../tenants/template-code';
+import { TenantAssetFetcherService } from './tenant-asset-fetcher.service';
+import {
+  TENANT_TEMPLATE_ASSETS,
+  TenantAsset,
+  TenantAssetUrls,
+} from './tenant-assets';
 import { BillReportDto } from './dto/bill-report.dto';
 import { BillWithDetailsReportDto } from './dto/bill-with-details-report.dto';
 import { InvoiceDetailsReportDto } from './dto/invoice-details-report.dto';
@@ -47,9 +48,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ReportsService.name);
   private browser: Browser;
 
-  constructor(
-    @Optional() private readonly templatesService?: TenantTemplatesService,
-  ) {}
+  constructor(private readonly assetFetcher: TenantAssetFetcherService) {}
 
   async onModuleInit() {
     this.browser = await puppeteer.launch({
@@ -61,20 +60,17 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     await this.browser.close();
   }
 
-  private async resolveAssetSrc(
-    assetKey: 'logo' | 'default-signature' | 'default-signature-with-stamp',
-    fallbackRelativePath: string,
-    tenantCode: string | undefined,
-  ): Promise<string> {
-    if (!tenantCode) {
-      return `file://${path.join(TEMPLATES_DIR, fallbackRelativePath)}`;
-    }
-    if (!this.templatesService) {
-      throw new BadRequestException(
-        'Tenant support is not configured on this instance',
-      );
-    }
-    return this.templatesService.getAssetDataUri(tenantCode, assetKey);
+  /** The tenant's image as a data URI, or null when the caller sent no URL for it. */
+  private async tenantImageSrc(
+    assets: TenantAssetUrls,
+    asset: TenantAsset,
+  ): Promise<string | null> {
+    const url = assets[asset];
+    return url ? this.assetFetcher.getDataUri(url) : null;
+  }
+
+  private bundledSrc(relativePath: string): string {
+    return `file://${path.join(TEMPLATES_DIR, relativePath)}`;
   }
 
   private async renderTemplate(
@@ -82,50 +78,39 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     data: object,
     pdfOptions: PDFOptions = { format: 'A4' },
     postProcess?: (page: Page) => Promise<void>,
-    tenantCode?: string,
+    assets: TenantAssetUrls = {},
   ): Promise<Buffer> {
     let source: string;
     const extra: Record<string, string> = {};
-    const templateCode = TENANT_TEMPLATE_CODES[templateFile];
+    const templateAsset = TENANT_TEMPLATE_ASSETS[templateFile];
+    const templateUrl = templateAsset && assets[templateAsset];
 
-    if (tenantCode && templateCode) {
-      if (!this.templatesService) {
-        throw new BadRequestException(
-          'Tenant support is not configured on this instance',
-        );
-      }
-      // The tenant's stored copy has {{{logoSrc}}} in place of the hardcoded logo.jpeg path.
-      source = await this.templatesService.getTemplateHtml(
-        tenantCode,
-        templateCode,
-      );
-      extra.logoSrc = await this.templatesService.getAssetDataUri(
-        tenantCode,
-        'logo',
-      );
+    if (templateUrl) {
+      // The tenant's copy has {{{logoSrc}}} in place of the hardcoded logo.jpeg path.
+      source = await this.assetFetcher.getText(templateUrl);
+      extra.logoSrc =
+        (await this.tenantImageSrc(assets, TenantAsset.LOGO)) ??
+        this.bundledSrc('logo.jpeg');
     } else {
       source = fs.readFileSync(path.join(TEMPLATES_DIR, templateFile), 'utf-8');
     }
 
     if (NEEDS_DEFAULT_SIGNATURE.has(templateFile)) {
-      extra.defaultSignatureSrc = await this.resolveAssetSrc(
-        'default-signature',
-        'assets/default-signature.png',
-        tenantCode,
+      const tenantSignature = await this.tenantImageSrc(
+        assets,
+        TenantAsset.DEFAULT_SIGNATURE,
       );
-      // Stamped variant (isplatnica: second signature, uplatnica: third signature). Tenants
-      // created before this asset existed don't have one - they fall back to their plain
-      // default signature.
-      try {
-        extra.defaultSignatureWithStampSrc = await this.resolveAssetSrc(
-          'default-signature-with-stamp',
-          'assets/default-signature-with-stamp.png',
-          tenantCode,
-        );
-      } catch (err) {
-        if (!(err instanceof NotFoundException)) throw err;
-        extra.defaultSignatureWithStampSrc = extra.defaultSignatureSrc;
-      }
+      extra.defaultSignatureSrc =
+        tenantSignature ?? this.bundledSrc('assets/default-signature.png');
+      // Stamped variant (isplatnica: second signature, uplatnica: third signature). A tenant
+      // with a signature but no stamped one falls back to its plain signature.
+      extra.defaultSignatureWithStampSrc =
+        (await this.tenantImageSrc(
+          assets,
+          TenantAsset.DEFAULT_SIGNATURE_WITH_STAMP,
+        )) ??
+        tenantSignature ??
+        this.bundledSrc('assets/default-signature-with-stamp.png');
     }
 
     const html = Handlebars.compile(source)({
@@ -205,20 +190,23 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
-  async createBill(dto: BillReportDto, tenantCode?: string): Promise<Buffer> {
+  async createBill(
+    dto: BillReportDto,
+    assets?: TenantAssetUrls,
+  ): Promise<Buffer> {
     this.logger.log(`Creating bill ${dto.billNumber}`);
     return this.renderTemplate(
       'template_outgoing_bill.html',
       dto,
       undefined,
       undefined,
-      tenantCode,
+      assets,
     );
   }
 
   async createDetailedBill(
     dto: BillWithDetailsReportDto,
-    tenantCode?: string,
+    assets?: TenantAssetUrls,
   ): Promise<Buffer> {
     this.logger.log(`Creating detailed bill ${dto.billNumber}`);
     const [billBuffer, detailsBuffer] = await Promise.all([
@@ -227,14 +215,14 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
         dto,
         undefined,
         undefined,
-        tenantCode,
+        assets,
       ),
       this.renderTemplate(
         'template_outgoing_bill_info.html',
         dto.details,
         undefined,
         undefined,
-        tenantCode,
+        assets,
       ),
     ]);
 
@@ -251,7 +239,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
 
   async createIngoingBill(
     dto: IncomingInvoiceReportDto,
-    tenantCode?: string,
+    assets?: TenantAssetUrls,
   ): Promise<Buffer> {
     this.logger.log(`Creating incoming invoice ${dto.invoiceId}`);
     return this.renderTemplate(
@@ -259,27 +247,18 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
       dto,
       undefined,
       undefined,
-      tenantCode,
+      assets,
     );
   }
 
-  async createPosTransaction(
-    dto: PosTransactionReportDto,
-    tenantCode?: string,
-  ): Promise<Buffer> {
+  async createPosTransaction(dto: PosTransactionReportDto): Promise<Buffer> {
     this.logger.log(`Creating POS transaction report ${dto.transactionId}`);
-    return this.renderTemplate(
-      'template_pos_transaction.html',
-      dto,
-      undefined,
-      undefined,
-      tenantCode,
-    );
+    return this.renderTemplate('template_pos_transaction.html', dto);
   }
 
   async createDisbursement(
     dto: DisbursementReportDto,
-    tenantCode?: string,
+    assets?: TenantAssetUrls,
   ): Promise<Buffer> {
     this.logger.log(`Creating disbursement ${dto.disbursementNumber}`);
     return this.renderTemplate(
@@ -304,30 +283,21 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
             dto.purpose,
           ),
         ]).then(() => undefined),
-      tenantCode,
+      assets,
     );
   }
 
-  async createBankStatement(
-    dto: BankStatementReportDto,
-    tenantCode?: string,
-  ): Promise<Buffer> {
+  async createBankStatement(dto: BankStatementReportDto): Promise<Buffer> {
     this.logger.log(`Creating bank statement report ${dto.statementNumber}`);
-    return this.renderTemplate(
-      'template_bank_statement.html',
-      {
-        ...dto,
-        transactions: dto.transactions ?? [],
-      },
-      undefined,
-      undefined,
-      tenantCode,
-    );
+    return this.renderTemplate('template_bank_statement.html', {
+      ...dto,
+      transactions: dto.transactions ?? [],
+    });
   }
 
   async createDeposit(
     dto: DepositReportDto,
-    tenantCode?: string,
+    assets?: TenantAssetUrls,
   ): Promise<Buffer> {
     this.logger.log(`Creating deposit ${dto.depositNumber}`);
     return this.renderTemplate(
@@ -352,7 +322,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
             dto.purpose,
           ),
         ]).then(() => undefined),
-      tenantCode,
+      assets,
     );
   }
 }

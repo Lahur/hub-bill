@@ -1,3 +1,5 @@
+import { TenantAssetUrls } from '../tenant-assets';
+
 export class IncomingInvoiceSupplierDto {
   name: string;
   street: string;
@@ -75,4 +77,5 @@ export class IncomingInvoiceReportDto {
   monetaryTotal: IncomingInvoiceMonetaryTotalDto;
   paymentMeans: IncomingInvoicePaymentMeansDto;
   notes?: string[];
+  assets?: TenantAssetUrls;
 }

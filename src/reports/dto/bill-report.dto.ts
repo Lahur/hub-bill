@@ -1,3 +1,5 @@
+import { TenantAssetUrls } from '../tenant-assets';
+
 export class BillReportItemDto {
   name: string;
   description: string;
@@ -23,4 +25,5 @@ export class BillReportDto {
   pdf417Image?: string;
   zki?: string;
   jir?: string;
+  assets?: TenantAssetUrls;
 }
