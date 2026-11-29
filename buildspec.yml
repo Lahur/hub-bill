@@ -1,0 +1,27 @@
+# AWS CodeBuild spec, run by the "bill-hub-bill" CodePipeline on every push to main
+# (defined in k8s_pulumi/pulumi_aws_ecs). Builds the Lambda image (x86_64 (Puppeteer's Chrome has no arm64 build)),
+# pushes it to ECR as :<commit> and :main, and points the Lambda function at the new image.
+#
+# Environment from the CodeBuild project: REPOSITORY_URI, LAMBDA_FUNCTION.
+version: 0.2
+
+phases:
+  pre_build:
+    commands:
+      - TAG=$(echo "$CODEBUILD_RESOLVED_SOURCE_VERSION" | cut -c1-7)
+      - aws ecr get-login-password | docker login --username AWS --password-stdin "${REPOSITORY_URI%%/*}"
+
+  build:
+    commands:
+      - docker build -f docker/lambda.Dockerfile -t "$REPOSITORY_URI:$TAG" -t "$REPOSITORY_URI:main" .
+      - docker push "$REPOSITORY_URI:$TAG"
+      - docker push "$REPOSITORY_URI:main"
+      - |
+        if aws lambda get-function --function-name "$LAMBDA_FUNCTION" >/dev/null 2>&1; then
+          aws lambda update-function-code --function-name "$LAMBDA_FUNCTION" \
+            --image-uri "$REPOSITORY_URI:main" >/dev/null
+          aws lambda wait function-updated --function-name "$LAMBDA_FUNCTION"
+          echo "Deployed $TAG"
+        else
+          echo "Function $LAMBDA_FUNCTION not deployed yet; image pushed only."
+        fi

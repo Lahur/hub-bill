@@ -52,7 +52,14 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit() {
     this.browser = await puppeteer.launch({
-      args: ['--no-sandbox', '--disable-crash-reporter'],
+      // --disable-dev-shm-usage / --no-zygote: AWS Lambda has a tiny /dev/shm and no
+      // room for Chromium's zygote process; both are harmless elsewhere.
+      args: [
+        '--no-sandbox',
+        '--disable-crash-reporter',
+        '--disable-dev-shm-usage',
+        '--no-zygote',
+      ],
     });
   }
 
